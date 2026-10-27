@@ -2,6 +2,7 @@ using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// слушаем на всех интерфейсах, порт тот же что пробрасываем в docker run
 builder.WebHost.UseUrls("http://0.0.0.0:8080");
 
 builder.Services.ConfigureHttpJsonOptions(options =>
