@@ -1,0 +1,39 @@
+@habit = http://localhost:8081
+@stats = http://localhost:8082
+@reminder = http://localhost:8083
+
+### health
+GET {{habit}}/health
+
+### список привычек
+GET {{habit}}/habits
+
+### одна привычка
+GET {{habit}}/habits/1
+
+### создать привычку
+POST {{habit}}/habits
+Content-Type: application/json
+
+{
+  "name": "Медитация",
+  "period": "ежедневно"
+}
+
+### отметить выполнение
+POST {{habit}}/habits/1/checkins
+
+### отметки привычки
+GET {{habit}}/habits/1/checkins
+
+### сводка
+GET {{stats}}/stats/summary
+
+### топ привычек
+GET {{stats}}/stats/top?limit=3
+
+### напоминания на сегодня
+GET {{reminder}}/reminders/today
+
+### напоминание по привычке
+GET {{reminder}}/reminders/3

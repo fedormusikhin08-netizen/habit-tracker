@@ -1,0 +1,74 @@
+﻿# Проверка habit-tracker
+
+## docker compose ps
+
+```text
+NAME           IMAGE                                                                     COMMAND                  SERVICE        CREATED         STATUS                    PORTS
+habit-api      sha256:92e02a99cfe72c319f0ba0308c7381cd6e36a719b74ac870aac6e03b6a97c6d2   "dotnet HabitApi.dll"    habit-api      2 minutes ago   Up 24 seconds (healthy)   0.0.0.0:8081->8080/tcp, [::]:8081->8080/tcp
+habit-db       postgres:16                                                               "docker-entrypoint.s…"   db             2 minutes ago   Up 23 seconds (healthy)   5432/tcp
+reminder-api   sha256:f60fd5e43d6bc42b4168dab42f5177864ede7e17436d1931f9d1e09eca31a203   "dotnet ReminderApi.…"   reminder-api   2 minutes ago   Up 23 seconds (healthy)   0.0.0.0:8083->8080/tcp, [::]:8083->8080/tcp
+stats-api      sha256:0fd1656c1c89f740d50c4779573d0f16d4ebaeedc174c15aedc0d2b1c96eee83   "dotnet StatsApi.dll"    stats-api      2 minutes ago   Up 23 seconds (healthy)   0.0.0.0:8082->8080/tcp, [::]:8082->8080/tcp
+```
+
+## health
+
+```text
+$ curl http://localhost:8081/health
+{"status":"ok","service":"habit-api"}
+```
+
+## Список привычек
+
+```text
+$ curl http://localhost:8081/habits
+[{"id":1,"name":"Зарядка","period":"ежедневно","created_at":"2026-11-14T00:00:00","checkins_count":5,"checked_today":true,"streak_days":5},{"id":2,"name":"Чтение","period":"ежедневно","created_at":"2026-11-20T00:00:00","checkins_count":3,"checked_today":true,"streak_days":3},{"id":3,"name":"Прогулка","period":"3 раза в неделю","created_at":"2026-11-27T00:00:00","checkins_count":3,"checked_today":false,"streak_days":0},{"id":4,"name":"Meditation","period":"daily","created_at":"2026-12-04T00:00:00","checkins_count":1,"checked_today":true,"streak_days":1}]
+```
+
+## Создание привычки
+
+```text
+$ curl -X POST http://localhost:8081/habits -H "Content-Type: application/json" --data-binary @body.json
+{"id":5,"name":"Медитация","period":"ежедневно","created_at":"2026-12-04T00:00:00"}
+```
+
+## Отметка выполнения
+
+```text
+$ curl -X POST http://localhost:8081/habits/5/checkins
+{"status":"checked","checkin_id":13,"date":"2026-12-04T00:00:00"}
+```
+
+## Сводка
+
+```text
+$ curl http://localhost:8082/stats/summary
+{"total_habits":5,"total_checkins":13,"average_streak":2,"top_habit":"Зарядка"}
+```
+
+## Напоминания
+
+```text
+$ curl http://localhost:8083/reminders/today
+[{"habit_id":3,"name":"Прогулка","message":"Пора отметить «Прогулка»"}]
+```
+
+## Перезапуск
+
+```text
+$ docker compose restart
+ Container habit-api Restarting
+ Container habit-db Restarting
+ Container stats-api Restarting
+ Container reminder-api Restarting
+ Container stats-api Started
+ Container reminder-api Started
+ Container habit-api Started
+ Container habit-db Started
+```
+
+## Список привычек после перезапуска
+
+```text
+$ curl http://localhost:8081/habits
+[{"id":1,"name":"Зарядка","period":"ежедневно","created_at":"2026-11-14T00:00:00","checkins_count":5,"checked_today":true,"streak_days":5},{"id":2,"name":"Чтение","period":"ежедневно","created_at":"2026-11-20T00:00:00","checkins_count":3,"checked_today":true,"streak_days":3},{"id":3,"name":"Прогулка","period":"3 раза в неделю","created_at":"2026-11-27T00:00:00","checkins_count":3,"checked_today":false,"streak_days":0},{"id":4,"name":"Meditation","period":"daily","created_at":"2026-12-04T00:00:00","checkins_count":1,"checked_today":true,"streak_days":1},{"id":5,"name":"Медитация","period":"ежедневно","created_at":"2026-12-04T00:00:00","checkins_count":1,"checked_today":true,"streak_days":1}]
+```

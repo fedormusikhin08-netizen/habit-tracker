@@ -1,93 +1,193 @@
 # Трекер привычек
 
-API для отслеживания привычек: сколько дней подряд человек их выполняет.
-Контрольная точка по контейнерам, тема проекта зафиксирована в api-plan.md.
+Небольшая система для учёта привычек. Пользователь создаёт привычку, отмечает выполнение по дням и смотрит, сколько дней подряд она выполняется. Отдельно можно получить сводку по всем привычкам и список напоминаний на сегодня.
 
-## Endpoints
+В первой версии был один сервис на ASP.NET Core с данными в памяти. Для финальной контрольной точки я разделил его на три сервиса и добавил PostgreSQL. Старый одиночный `Program.cs` и `Dockerfile` в корне больше не используются, весь код лежит в `services/`.
 
-- GET /health — проверка, что сервис отвечает
-- GET /habits — список привычек, у каждой id, name, period, created_at и текущая серия streak_days
-- GET /habits/{id} — одна привычка по номеру
-- GET /habits/{id}/streak — короткий ответ про серию: id, name, streak
+## Что делает система
 
-Несуществующий id отдаёт 404. Привычки тестовые (Чтение, Зарядка, Изучение
-английского), лежат в памяти процесса — перезапустил контейнер, они вернулись
-к исходным. База данных по плану подключится позже.
+Минимальный сценарий:
 
-## Как устроен контейнер
+1. Пользователь открывает список привычек.
+2. Создаёт новую привычку, например «Медитация».
+3. Отмечает её выполнение за сегодня.
+4. Смотрит сводку: сколько всего привычек, сколько отметок, средний streak.
+5. Смотрит напоминания: по каким привычкам сегодня ещё нет отметки.
 
-Dockerfile многоступенчатый, инструкции в нём и зачем они:
+## Сервисы
 
-FROM mcr.microsoft.com/dotnet/sdk:8.0 — первый этап, собираем проект в образе с полным SDK
-WORKDIR /app — рабочая папка внутри образа
-COPY . ./ — копируем исходники проекта
-RUN dotnet publish -c Release -o out — публикуем приложение (restore выполняется автоматически внутри)
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 — второй этап, финальный образ уже только с рантаймом
-COPY --from=build /app/out — переносим собранное приложение из первого этапа во второй
-EXPOSE 8080 — порт приложения внутри контейнера
-ENTRYPOINT ["dotnet", "HabitTracker.dll"] — команда, которая запускается по умолчанию
+| Сервис | Порт | Ответственность |
+|---|---:|---|
+| `habit-api` | 8081 | Основной сервис: привычки, отметки, streak, хранение в PostgreSQL |
+| `stats-api` | 8082 | Сводка и топ привычек. Данные получает у `habit-api` по HTTP |
+| `reminder-api` | 8083 | Напоминания на сегодня. Данные получает у `habit-api` по HTTP |
+| `db` | 5432 внутри сети | PostgreSQL 16, том `db_data` |
 
-Файл .dockerignore исключает bin, obj и md из контекста, чтобы в образ не
-попадал мусор и сборка была быстрее.
+`stats-api` и `reminder-api` не ходят в базу напрямую. Они обращаются к `habit-api`, поэтому взаимодействие сервисов видно в Docker-сети.
 
-## Сборка, запуск и проверка
+## Архитектура C4
 
-Нужен работающий Docker Desktop (Engine running в трее).
+Подробная схема лежит в `docs/architecture.drawio`, экспорт — `docs/architecture.png`.
 
-Собрать образ:
+### Context
 
-docker build -t habit-tracker .
+Пользователь работает с системой трекера привычек. Система хранит данные в PostgreSQL. Внешних интеграций нет.
 
-Запустить контейнер с пробросом порта:
+### Container
 
-docker run -d -p 8080:8080 --name habit-tracker-container habit-tracker
+- `habit-api` — ASP.NET Core Web API, работает с PostgreSQL через Npgsql.
+- `stats-api` — ASP.NET Core Web API, считает сводку по данным `habit-api`.
+- `reminder-api` — ASP.NET Core Web API, формирует напоминания по данным `habit-api`.
+- `db` — PostgreSQL 16 с томом `db_data`.
 
-Проверить API:
+Связи:
 
-curl http://localhost:8080/health
-curl http://localhost:8080/habits
-curl http://localhost:8080/habits/1/streak
+- пользователь → `habit-api`, `stats-api`, `reminder-api` по HTTP;
+- `habit-api` → `db` по протоколу PostgreSQL;
+- `stats-api` → `habit-api` по HTTP;
+- `reminder-api` → `habit-api` по HTTP.
 
-## Что получилось на самом деле
+### Component
 
-Хвост вывода docker build, сборка без ошибок:
+`habit-api`:
 
-#10 6.244   HabitTracker -> /app/bin/Release/net8.0/HabitTracker.dll
-#10 6.300   HabitTracker -> /app/out/
-#13 naming to docker.io/library/habit-tracker:latest
-#13 DONE 4.5s
+- endpoints `/habits`, `/habits/{id}`, `/habits/{id}/checkins`;
+- слой работы с PostgreSQL;
+- расчёт streak по датам отметок.
 
-ID контейнера, который вернула команда docker run:
+`stats-api`:
 
-f3c724d323e180e3a943be5f967a003541f05553ab63643e486f69565acb2737
+- HTTP-клиент к `habit-api`;
+- агрегация: количество привычек, отметок, средний streak, топ.
 
-docker ps — контейнер работает, порт 8080 проброшен:
+`reminder-api`:
 
-CONTAINER ID   IMAGE           COMMAND                  CREATED         STATUS         PORTS                                         NAMES
-f3c724d323e1   habit-tracker   "dotnet HabitTracker…"   6 seconds ago   Up 3 seconds   0.0.0.0:8080->8080/tcp, [::]:8080->8080/tcp   habit-tracker-container
+- HTTP-клиент к `habit-api`;
+- фильтр привычек без отметки за сегодня;
+- текст напоминания.
 
-curl http://localhost:8080/habits:
+## Запуск
 
-[{"id":1,"name":"Чтение","period":"каждый день","created_at":"2026-10-15T00:00:00","streak_days":7},{"id":2,"name":"Зарядка","period":"каждый день","created_at":"2026-10-20T00:00:00","streak_days":4},{"id":3,"name":"Изучение английского","period":"3 раза в неделю","created_at":"2026-10-25T00:00:00","streak_days":2}]
+Нужен Docker Desktop или Docker Engine с Docker Compose.
 
-curl http://localhost:8080/habits/1/streak:
+```bash
+copy .env.example .env
+docker compose up --build -d
+docker compose ps
+```
 
-{"id":1,"name":"Чтение","streak":7}
+После запуска:
 
-docker logs habit-tracker-container:
+- `habit-api` — http://localhost:8081
+- `stats-api` — http://localhost:8082
+- `reminder-api` — http://localhost:8083
 
-warn: Microsoft.AspNetCore.Hosting.Diagnostics[15]
-      Overriding HTTP_PORTS '8080' and HTTPS_PORTS ''. Binding to values defined by URLS instead 'http://0.0.0.0:8080'.
-info: Microsoft.Hosting.Lifetime[14]
-      Now listening on: http://0.0.0.0:8080
-info: Microsoft.Hosting.Lifetime[0]
-      Application started. Press Ctrl+C to shut down.
-info: Microsoft.Hosting.Lifetime[0]
-      Hosting environment: Production
-info: Microsoft.Hosting.Lifetime[0]
-      Content root path: /app
+Проверка:
 
-## Остановка
+```bash
+curl http://localhost:8081/health
+curl http://localhost:8081/habits
+curl http://localhost:8082/stats/summary
+curl http://localhost:8083/reminders/today
+```
 
-docker stop habit-tracker-container
-docker rm habit-tracker-container
+## Примеры запросов
+
+Создать привычку:
+
+```bash
+curl -X POST http://localhost:8081/habits \
+  -H "Content-Type: application/json" \
+  -d "{\"name\":\"Медитация\",\"period\":\"ежедневно\"}"
+```
+
+Отметить выполнение:
+
+```bash
+curl -X POST http://localhost:8081/habits/1/checkins
+```
+
+Посмотреть отметки:
+
+```bash
+curl http://localhost:8081/habits/1/checkins
+```
+
+Топ привычек:
+
+```bash
+curl "http://localhost:8082/stats/top?limit=3"
+```
+
+Напоминание по конкретной привычке:
+
+```bash
+curl http://localhost:8083/reminders/3
+```
+
+Готовые запросы также лежат в `examples/requests.http` и `examples/curl.sh`.
+
+## Проверка сохранения данных
+
+Данные PostgreSQL лежат в именованном томе `db_data`. После перезапуска контейнеров они остаются:
+
+```bash
+docker compose restart
+curl http://localhost:8081/habits
+```
+
+Полностью остановить систему:
+
+```bash
+docker compose down
+```
+
+Удалить и контейнеры, и данные:
+
+```bash
+docker compose down -v
+```
+
+`down -v` удаляет том `db_data`, используйте его только если нужно начать с чистого листа.
+
+## Структура проекта
+
+```text
+habit-tracker/
+  docker-compose.yml
+  .env.example
+  db/
+    init.sql
+  services/
+    habit-api/
+      HabitApi.csproj
+      Program.cs
+      Dockerfile
+    stats-api/
+      StatsApi.csproj
+      Program.cs
+      Dockerfile
+    reminder-api/
+      ReminderApi.csproj
+      Program.cs
+      Dockerfile
+  docs/
+    architecture.drawio
+    architecture.png
+    demo-output.txt
+  examples/
+    requests.http
+    curl.sh
+```
+
+## Технологии
+
+- C# / .NET 8
+- ASP.NET Core Minimal API
+- PostgreSQL 16
+- Npgsql
+- Docker, Docker Compose
+
+## Вывод проверки
+
+Текстовый вывод запуска и проверки API лежит в `docs/demo-output.txt`. Там же команды `docker compose ps`, ответы `curl` и проверка сохранения данных после перезапуска.

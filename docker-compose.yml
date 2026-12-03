@@ -1,0 +1,84 @@
+name: habit-tracker
+
+services:
+  db:
+    image: postgres:16
+    container_name: habit-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-habits}
+      POSTGRES_USER: ${POSTGRES_USER:-habit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-habitpass}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-habit} -d ${POSTGRES_DB:-habits}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - habit-net
+
+  habit-api:
+    build: ./services/habit-api
+    container_name: habit-api
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:8080
+      ConnectionStrings__Default: "Host=db;Port=5432;Database=${POSTGRES_DB:-habits};Username=${POSTGRES_USER:-habit};Password=${POSTGRES_PASSWORD:-habitpass}"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8081:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - habit-net
+
+  stats-api:
+    build: ./services/stats-api
+    container_name: stats-api
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:8080
+      HABIT_API_URL: http://habit-api:8080
+    depends_on:
+      habit-api:
+        condition: service_healthy
+    ports:
+      - "8082:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - habit-net
+
+  reminder-api:
+    build: ./services/reminder-api
+    container_name: reminder-api
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:8080
+      HABIT_API_URL: http://habit-api:8080
+    depends_on:
+      habit-api:
+        condition: service_healthy
+    ports:
+      - "8083:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - habit-net
+
+volumes:
+  db_data:
+
+networks:
+  habit-net:
+    driver: bridge
