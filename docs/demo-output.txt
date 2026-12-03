@@ -1,5 +1,17 @@
 ﻿# Проверка habit-tracker
 
+## Запуск
+
+```text
+$ docker compose up -d
+ Container habit-db Running
+ Container habit-api Running
+ Container stats-api Running
+ Container reminder-api Running
+ Container habit-db Healthy
+ Container habit-api Healthy
+```
+
 ## docker compose ps
 
 ```text
